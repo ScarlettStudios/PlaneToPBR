@@ -3,7 +3,7 @@
 # and minimum Blender; this file is not part of the release zip.
 [project]
 name = "planetopbr"
-version = "1.0.0"
+version = "1.1.0"
 description = "Blender add-on that turns one image into a plane with a PBR material"
 readme = "README.md"
 license = "GPL-3.0-or-later"

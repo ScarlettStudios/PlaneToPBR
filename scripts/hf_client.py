@@ -10,6 +10,7 @@ import uuid
 
 # Maximum time (seconds) for any network request
 REQUEST_TIMEOUT = 120
+FACADE_STREAM_TIMEOUT = 600
 
 # Base URL for your Hugging Face Space
 SPACE_BASE = "https://scarlettstudios-facademaker-inference.hf.space"
@@ -141,7 +142,7 @@ def _join_queue(payload):
 # ------------------------------------------------------------
 
 
-def _poll_queue(session_hash):
+def _poll_queue(session_hash, *, timeout=REQUEST_TIMEOUT):
     """
     Poll the Gradio SSE queue until processing completes.
     Returns the result data list.
@@ -150,7 +151,7 @@ def _poll_queue(session_hash):
     poll_url = f"{SPACE_BASE}/gradio_api/queue/data?session_hash={session_hash}"
 
     try:
-        with urllib.request.urlopen(poll_url, timeout=REQUEST_TIMEOUT) as resp:
+        with urllib.request.urlopen(poll_url, timeout=timeout) as resp:
             for raw_line in resp:
                 line = raw_line.decode().strip()
 
@@ -158,7 +159,7 @@ def _poll_queue(session_hash):
                 if not line.startswith("data:"):
                     continue
 
-                json_str = line.replace("data:", "").strip()
+                json_str = line[5:].strip()
                 if not json_str:
                     continue
 
@@ -168,7 +169,11 @@ def _poll_queue(session_hash):
                 if event.get("msg") == "process_completed":
                     result_output = event.get("output")
 
-                    if isinstance(result_output, dict) and result_output.get("data"):
+                    if (
+                        event.get("success", True)
+                        and isinstance(result_output, dict)
+                        and result_output.get("data")
+                    ):
                         return result_output["data"]
                     else:
                         raise RuntimeError(f"Space error: {event}")
@@ -192,35 +197,24 @@ def _poll_queue(session_hash):
 # ------------------------------------------------------------
 
 
-def _download_results(output, textures_dir, timestamp, diffuse_path):
-    """
-    Download all expected PBR maps and return texture dictionary.
-    """
-    if not isinstance(output, list) or len(output) < 4:
-        raise RuntimeError(f"Unexpected output format: {output}")
-
-    output_dir = textures_dir
+def _download_results(output, textures_dir, timestamp, diffuse_path=None):
+    """Download the response in API order and return Blender texture paths."""
+    maps = ("depth", "normal", "roughness", "mask")
+    names = maps if diffuse_path is not None else ("facade", *maps)
+    if not isinstance(output, list) or len(output) != len(names):
+        raise RuntimeError(f"Expected {len(names)} files from the Space.")
 
     try:
-        depth = _download_file(output[0]["url"], os.path.join(output_dir, f"depth_{timestamp}.png"))
-        normal = _download_file(
-            output[1]["url"], os.path.join(output_dir, f"normal_{timestamp}.png")
-        )
-        roughness = _download_file(
-            output[2]["url"], os.path.join(output_dir, f"roughness_{timestamp}.png")
-        )
-        mask = _download_file(output[3]["url"], os.path.join(output_dir, f"mask_{timestamp}.png"))
-    except KeyError as e:
-        raise RuntimeError(f"Missing expected output field: {e}") from e
+        urls = [item["url"] for item in output]
+    except (KeyError, TypeError) as e:
+        raise RuntimeError("Space response is missing a download URL.") from e
 
-    textures = {
-        "diffuse": diffuse_path,
-        "depth": depth,
-        "normal": normal,
-        "roughness": roughness,
-        "mask": mask,
-    }
-
+    textures = {}
+    for name, url in zip(names, urls, strict=True):
+        path = os.path.join(textures_dir, f"{name}_{timestamp}.png")
+        textures["diffuse" if name == "facade" else name] = _download_file(url, path)
+    if diffuse_path is not None:
+        textures["diffuse"] = diffuse_path
     return textures
 
 

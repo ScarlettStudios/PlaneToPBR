@@ -89,18 +89,12 @@ Then choose the image file.
 
 ---
 
-### Step 3 — Generate PBR Plane
+### Step 3 — Generate a Textured Plane
 
-Click **Generate PBR (HuggingFace)**. It is free and does not require login.
+- **Generate Facade and PBR Maps** generates a facade and four aligned PBR maps. The facade becomes the plane's base color.
+- **Generate PBR Maps from Image** generates four PBR maps from your source image and uses that image as the plane's base color.
 
-![Generate Button](assets/generate.png)
-
-The add-on will:
-
-1. Send the image to the AI pipeline  
-2. Generate PBR maps  
-3. Create a correctly scaled plane  
-4. Build the material automatically  
+Both actions send the selected image to FacadeMaker, then create the plane and material when the textures are ready.
 
 ---
 
@@ -142,8 +136,8 @@ PlaneToPBR relies on several open-source AI models:
 | Model | Purpose | Repository |
 |------|------|------|
 | **CLIPSeg** | Text-guided segmentation (mask generation) | https://github.com/timojl/clipseg |
-| **DeepBump** | Normal & roughness map generation | https://github.com/HugoTini/DeepBump |
-| **MiDaS** | Depth estimation | https://github.com/isl-org/MiDaS |
+| **Depth Anything V2 Small** | Depth estimation | https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf |
+| **BuildingUV** | Single facade generation | https://github.com/ScarlettStudios/building_map_3d_inference |
 
 ## License
 

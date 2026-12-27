@@ -47,10 +47,16 @@ class VIEW3D_PT_planetopbr_panel(bpy.types.Panel):
         # Generate Buttons
         # ------------------------------------------------------------
 
-        # HuggingFace button
         layout.operator(
-            "object.import_plane_from_image", text="Generate PBR (HuggingFace)", icon="COMMUNITY"
-        )
+            "object.import_plane_from_image",
+            text="Generate Facade and PBR Maps",
+            icon="MATERIAL",
+        ).generate_facade = True
+        layout.operator(
+            "object.import_plane_from_image",
+            text="Generate PBR Maps from Image",
+            icon="MATERIAL",
+        ).generate_facade = False
 
         # Platform API button, hidden until PlaneToPBR Pro launches
         if not pro_enabled():

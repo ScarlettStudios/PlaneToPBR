@@ -6,7 +6,13 @@ import bpy
 
 from .addon_runtime import get_addon_preferences, pro_enabled
 from .platform_client import PlatformClient, PlatformClientError
-from .utils import call_hf_pbr, call_platform_pbr, get_project_texture_dir, import_plane_from_image
+from .utils import (
+    call_hf_facade,
+    call_hf_pbr,
+    call_platform_pbr,
+    get_project_texture_dir,
+    import_plane_from_image,
+)
 
 
 def _redraw_preferences():
@@ -361,6 +367,13 @@ class OBJECT_OT_import_plane_from_image(bpy.types.Operator):
     bl_label = "Import Plane from Image (HF)"
     bl_options = {"REGISTER", "UNDO"}
 
+    generate_facade: bpy.props.BoolProperty(
+        name="Generate Facade",
+        description="Generate a facade to use as the plane's base color",
+        default=False,
+        options={"SKIP_SAVE"},
+    )
+
     # Runtime state variables
     _timer = None  # Blender event timer
     _thread = None  # Background worker thread (HF)
@@ -372,17 +385,14 @@ class OBJECT_OT_import_plane_from_image(bpy.types.Operator):
     # ------------------------------------------------------------
     # Background Thread
     # ------------------------------------------------------------
-    def _run_hf(self, filepath, prompt):
+    def _run_hf(self, filepath, textures_dir, prompt, generate_facade):
         """
         Runs in a separate thread to avoid blocking Blender UI.
         Calls the HF Space and stores results or error.
         """
         try:
-            textures_dir = get_project_texture_dir()
-
-            self._textures = call_hf_pbr(
-                image_path=filepath, output_dir=textures_dir, prompt=prompt
-            )
+            request = call_hf_facade if generate_facade else call_hf_pbr
+            self._textures = request(image_path=filepath, output_dir=textures_dir, prompt=prompt)
         except Exception as e:
             self._textures = None
             self._error_message = str(e)
@@ -407,6 +417,9 @@ class OBJECT_OT_import_plane_from_image(bpy.types.Operator):
                 self.report({"ERROR"}, "No image selected")
                 return {"CANCELLED"}
 
+            source = bpy.path.abspath(image_path)
+            textures_dir = get_project_texture_dir()
+
             # Reset runtime state
             self._done = False
             self._textures = None
@@ -415,7 +428,9 @@ class OBJECT_OT_import_plane_from_image(bpy.types.Operator):
 
             # Start HF background thread (non-blocking)
             self._thread = threading.Thread(
-                target=self._run_hf, args=(image_path, prompt), daemon=True
+                target=self._run_hf,
+                args=(source, textures_dir, prompt, self.generate_facade),
+                daemon=True,
             )
             self._thread.start()
 

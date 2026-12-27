@@ -1,11 +1,13 @@
 import os
 import time
 import urllib.error
+import uuid
 from datetime import datetime
 
 import bpy
 
 from .hf_client import (
+    FACADE_STREAM_TIMEOUT,
     _download_results,
     _join_queue,
     _poll_queue,
@@ -99,28 +101,21 @@ def get_project_texture_dir():
 
 
 def call_hf_pbr(image_path, output_dir, prompt=""):
-    """
-    Call the Hugging Face Space to generate PBR textures.
+    """Download four PBR maps and use the uploaded image as diffuse."""
+    return _call_hf(image_path, output_dir, prompt, "predict")
 
-    Handles upload, job submission, polling, and download.
-    Returns a dictionary of texture file paths.
 
-    Args:
-        image_path: Path to input image
-        output_dir: Directory to save extracted textures
-        prompt: Text prompt for PBR generation
+def call_hf_facade(image_path, output_dir, prompt=""):
+    """Download the generated facade as diffuse and its four aligned PBR maps."""
+    return _call_hf(image_path, output_dir, prompt, "generate_facade")
 
-    Returns:
-        dict: Texture paths (diffuse, depth, normal, roughness, mask)
 
-    Raises:
-        RuntimeError: On processing failures
-    """
+def _call_hf(image_path, output_dir, prompt, api_name):
     try:
         os.makedirs(output_dir, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        fn_index = _resolve_fn_index("predict")
-        session_hash = __import__("uuid").uuid4().hex
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        fn_index = _resolve_fn_index(api_name)
+        session_hash = uuid.uuid4().hex
 
         if not os.path.exists(image_path):
             raise RuntimeError(f"Input image not found: {image_path}")
@@ -138,6 +133,7 @@ def call_hf_pbr(image_path, output_dir, prompt=""):
                     "orig_name": filename,
                     "size": len(raw_bytes),
                     "mime_type": "image/png",
+                    "meta": {"_type": "gradio.FileData"},
                 },
                 prompt or "",
             ],
@@ -147,16 +143,16 @@ def call_hf_pbr(image_path, output_dir, prompt=""):
         }
 
         _join_queue(payload)
+        if api_name == "generate_facade":
+            output = _poll_queue(session_hash, timeout=FACADE_STREAM_TIMEOUT)
+            return _download_results(output, output_dir, timestamp)
+
         output = _poll_queue(session_hash)
-
-        if not output:
-            raise RuntimeError("Hugging Face Space returned no result.")
-
         diffuse_path = os.path.join(output_dir, f"diffuse_{timestamp}.png")
+        textures = _download_results(output, output_dir, timestamp, diffuse_path)
         with open(diffuse_path, "wb") as out:
             out.write(raw_bytes)
-
-        return _download_results(output, output_dir, timestamp, diffuse_path)
+        return textures
 
     except urllib.error.URLError as e:
         raise RuntimeError(f"Network error contacting Hugging Face Space: {e}") from e

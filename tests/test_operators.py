@@ -17,7 +17,9 @@ if REPO_ROOT not in sys.path:
 
 mock_bpy = types.ModuleType("bpy")
 mock_bpy.types = types.SimpleNamespace(Operator=object)
-mock_bpy.props = types.SimpleNamespace(StringProperty=lambda **kwargs: None)
+mock_bpy.props = types.SimpleNamespace(
+    StringProperty=lambda **kwargs: None, BoolProperty=lambda **kwargs: kwargs["default"]
+)
 mock_bpy.utils = types.SimpleNamespace(
     register_class=lambda x: None, unregister_class=lambda x: None
 )
@@ -249,14 +251,12 @@ class TestOperators(unittest.TestCase):
     # 9️⃣ _run_hf() success path
     # --------------------------------------------------
 
-    @patch("scripts.operators.get_project_texture_dir")
     @patch("scripts.operators.call_hf_pbr")
-    def test_run_hf_success(self, mock_call_hf, mock_get_dir):
-        mock_get_dir.return_value = "/fake/textures"
+    def test_run_hf_success(self, mock_call_hf):
         mock_call_hf.return_value = {"diffuse": "path/to/diffuse.png"}
 
         op = OBJECT_OT_import_plane_from_image()
-        op._run_hf("fake.png", "brick")
+        op._run_hf("fake.png", "/fake/textures", "brick", False)
 
         self.assertTrue(op._done)
         self.assertIsNone(op._error_message)
@@ -265,18 +265,42 @@ class TestOperators(unittest.TestCase):
             image_path="fake.png", output_dir="/fake/textures", prompt="brick"
         )
 
+    @patch("scripts.operators.import_plane_from_image")
+    @patch("scripts.operators.get_project_texture_dir", return_value="/fake/textures")
+    @patch("scripts.operators.call_hf_facade")
+    def test_generated_facade_flows_to_plane_import(self, call_facade, get_dir, import_plane):
+        textures = {"diffuse": "facade.png", "depth": "depth.png"}
+        call_facade.return_value = textures
+        op = OBJECT_OT_import_plane_from_image()
+        op.generate_facade = True
+        op.report = MagicMock()
+        context = self._mock_context()
+
+        with (
+            patch("scripts.operators.threading.Thread") as thread,
+            patch("scripts.operators.bpy.path", create=True) as path,
+        ):
+            path.abspath.side_effect = lambda filename: filename
+            self.assertEqual(op.execute(context), {"RUNNING_MODAL"})
+            worker = thread.call_args.kwargs
+            worker["target"](*worker["args"])
+
+        call_facade.assert_called_once_with(
+            image_path="fake.png", output_dir="/fake/textures", prompt="brick"
+        )
+        self.assertEqual(op.modal(context, types.SimpleNamespace(type="TIMER")), {"FINISHED"})
+        import_plane.assert_called_once_with(textures)
+
     # --------------------------------------------------
     # 🔟 _run_hf() exception handling
     # --------------------------------------------------
 
-    @patch("scripts.operators.get_project_texture_dir")
     @patch("scripts.operators.call_hf_pbr")
-    def test_run_hf_exception(self, mock_call_hf, mock_get_dir):
-        mock_get_dir.return_value = "/fake/textures"
+    def test_run_hf_exception(self, mock_call_hf):
         mock_call_hf.side_effect = Exception("HF API error")
 
         op = OBJECT_OT_import_plane_from_image()
-        op._run_hf("fake.png", "brick")
+        op._run_hf("fake.png", "/fake/textures", "brick", False)
 
         self.assertTrue(op._done)
         self.assertEqual(op._error_message, "HF API error")

@@ -17,7 +17,9 @@ if REPO_ROOT not in sys.path:
 
 mock_bpy = types.ModuleType("bpy")
 mock_bpy.types = types.SimpleNamespace(Operator=object, Panel=object)
-mock_bpy.props = types.SimpleNamespace(StringProperty=lambda **kwargs: None)
+mock_bpy.props = types.SimpleNamespace(
+    StringProperty=lambda **kwargs: None, BoolProperty=lambda **kwargs: kwargs["default"]
+)
 mock_bpy.utils = types.SimpleNamespace(
     register_class=lambda x: None, unregister_class=lambda x: None
 )
@@ -109,7 +111,7 @@ def test_panel_hides_pro_button_by_default(pro_flag):
 
     layout.row.assert_not_called()
     drawn = [call.args[0] for call in layout.operator.call_args_list]
-    assert drawn == ["object.import_plane_from_image"]
+    assert drawn == ["object.import_plane_from_image"] * 2
 
 
 def test_panel_shows_pro_button_when_enabled(pro_flag):

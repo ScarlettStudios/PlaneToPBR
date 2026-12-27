@@ -4,6 +4,8 @@ import os
 import sys
 import types
 import zipfile
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import MagicMock, mock_open, patch
 from urllib.error import HTTPError
 
@@ -866,3 +868,76 @@ def test_platform_pipeline_polling_timeout(tmp_path):
             utils.call_platform_pbr("input.png", str(tmp_path), "brick", "access", "refresh")
     assert client.get_job_status.call_count == 60
     client.download_results.assert_not_called()
+
+
+@pytest.mark.parametrize("generate_facade", [False, True], ids=["predict", "generate_facade"])
+def test_facade_maker_downloads_expected_outputs(generate_facade, tmp_path):
+    base = "https://scarlettstudios-facademaker-inference.hf.space"
+    maps = ("depth", "normal", "roughness", "mask")
+    call = utils.call_hf_facade if generate_facade else utils.call_hf_pbr
+    endpoint_index = 2 if generate_facade else 1
+    names = ("facade", *maps) if generate_facade else maps
+    root = tmp_path
+    source = root / "building.png"
+    source.write_bytes(b"uploaded image")
+    output = [{"url": f"{base}/files/{name}.png"} for name in names]
+
+    routes = {
+        "/config": json.dumps(
+            {
+                "dependencies": [
+                    {"api_name": "preview_mask"},
+                    {"api_name": "predict"},
+                    {"api_name": "generate_facade"},
+                ]
+            }
+        ).encode(),
+        "/gradio_api/upload": b'["/tmp/uploaded.png"]',
+        "/gradio_api/queue/join": b'{"event_id":"accepted"}',
+        "/gradio_api/queue/data": (
+            "data: "
+            + json.dumps(
+                {
+                    "msg": "process_completed",
+                    "success": True,
+                    "output": {"data": output},
+                }
+            )
+            + "\n"
+        ).encode(),
+        **{f"/files/{name}.png": name.encode() for name in names},
+    }
+
+    requests = []
+
+    def open_url(request, *, timeout):
+        url = request if isinstance(request, str) else request.full_url
+        assert url.startswith(base + "/")
+        path = url[len(base) :].split("?", 1)[0]
+        requests.append(path)
+        if path == "/gradio_api/queue/join":
+            payload = json.loads(request.data)
+            assert payload["fn_index"] == endpoint_index
+            assert payload["data"][1] == "windows"
+            assert payload["data"][0]["meta"] == {"_type": "gradio.FileData"}
+        if path == "/gradio_api/queue/data" and endpoint_index == 2:
+            assert timeout == utils.FACADE_STREAM_TIMEOUT
+        return BytesIO(routes[path])
+
+    with patch("scripts.hf_client.urllib.request.urlopen", side_effect=open_url):
+        textures = call(source, root / "textures", "windows")
+
+    assert requests[4:] == [f"/files/{name}.png" for name in names]
+    assert set(textures) == {"diffuse", *maps}
+    for name in maps:
+        assert Path(textures[name]).read_bytes() == name.encode()
+    diffuse = b"facade" if endpoint_index == 2 else b"uploaded image"
+    assert Path(textures["diffuse"]).read_bytes() == diffuse
+
+
+@patch("scripts.hf_client._download_file")
+def test_rejects_wrong_number_of_maps_before_downloading(download):
+    for count, diffuse in ((5, "/tmp/diffuse.png"), (4, None)):
+        with pytest.raises(RuntimeError, match="files"):
+            utils._download_results([{"url": "unexpected"}] * count, "/tmp", "123", diffuse)
+    download.assert_not_called()

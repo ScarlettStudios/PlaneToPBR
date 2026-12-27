@@ -22,7 +22,7 @@ jobs:
       # runner's distro package.
       - name: Lint and test with Buildah
         env:
-          BUILDAH_IMAGE: quay.io/buildah/stable:v1.43.5@sha256:baaa8fe50d0e78687fa39ef90d5afcea07a6bec086dfdef99f792b555f98fbcd
+          BUILDAH_IMAGE: quay.io/buildah/stable:v1.43.5@sha256:a6f96bfffc47f36462985573d85e87f782bf2d8b37e02cb3dd307713bfa6cc13
         run: >-
           podman run --rm --privileged
           --volume "$PWD:/src:ro" --workdir /src
